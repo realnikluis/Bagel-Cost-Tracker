@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
-  <title>Bagel Cost Tracker — v8</title>
+  <title>Bagel Cost Tracker — v9</title>
   <style>
 :root {
   --bg: #f6f2ea;
@@ -121,6 +121,32 @@ textarea:focus { border-color:#8a8c85; box-shadow:0 0 0 3px rgba(37,42,34,.08); 
 .customer-name-button:hover { text-decoration:underline; }
 .customer-profile-head { display:flex; justify-content:space-between; align-items:flex-start; gap:14px; flex-wrap:wrap; }
 
+/* Customer directory and monthly production */
+[hidden] { display: none !important; }
+.customer-contact-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:12px 0 20px; }
+.contact-panel { background:var(--soft); border-radius:15px; padding:15px; min-width:0; }
+.contact-panel h3 { font-size:.88rem; margin:0 0 9px; }
+.contact-panel p { margin:5px 0; line-height:1.45; font-size:.88rem; overflow-wrap:anywhere; }
+.contact-panel a { color:var(--text); text-decoration:underline; overflow-wrap:anywhere; }
+.customer-editor-intro { color:var(--muted); font-size:.86rem; line-height:1.5; margin-bottom:16px; }
+.monthly-production { margin-bottom:20px; }
+.monthly-production .card-header { flex-wrap:wrap; margin-bottom:16px; }
+.month-picker { width:auto; min-width:170px; }
+.month-production-grid { margin-bottom:12px; }
+.month-production-grid .metric:first-child { background:var(--soft); }
+.production-note { color:var(--muted); font-size:.82rem; line-height:1.5; margin:0 0 8px; }
+.production-history { margin-top:14px; }
+.production-history table { min-width:0; }
+.production-history th, .production-history td { padding:10px 12px; }
+.order-customer-preview { background:var(--soft); border-radius:12px; padding:12px; color:var(--text); font-size:.83rem; line-height:1.55; }
+.order-customer-preview strong { display:block; margin-bottom:3px; }
+.order-customer-preview .muted { color:var(--muted); }
+@media (max-width:620px) {
+  .customer-contact-layout { grid-template-columns:1fr; }
+  .month-picker { width:100%; }
+  .monthly-production .card-header { align-items:stretch; }
+}
+
 /* Production batch planner */
 .batch-layout { grid-template-columns: minmax(285px, .85fr) minmax(0, 1.5fr); }
 .batch-description, .batch-footnote { color:var(--muted); line-height:1.55; font-size:.87rem; }
@@ -176,7 +202,7 @@ textarea:focus { border-color:#8a8c85; box-shadow:0 0 0 3px rgba(37,42,34,.08); 
     <div class="brand">
       <div class="brand-icon"><img src="icons/brand-mark.png" alt="" width="64" height="64" /></div>
       <div class="brand-copy">
-        <p class="eyebrow">Food costing + orders + customers · v8</p>
+        <p class="eyebrow">Food costing + orders + customers · v9</p>
         <h1>Bagel Cost Tracker</h1>
       </div>
     </div>
@@ -201,6 +227,19 @@ textarea:focus { border-color:#8a8c85; box-shadow:0 0 0 3px rgba(37,42,34,.08); 
   <main>
     <section id="dashboard" class="panel active">
       <div class="summary-grid" id="summaryCards"></div>
+      <div class="card monthly-production">
+        <div class="card-header">
+          <div><p class="eyebrow">Production by sales channel</p><h2>Monthly Bagels Made</h2></div>
+          <label style="font-size:.8rem;color:var(--muted);font-weight:700">Choose month
+            <input id="productionMonth" class="month-picker" type="month" aria-label="Month for bagels made" />
+          </label>
+        </div>
+        <div class="summary-grid month-production-grid" id="monthlyProductionCards" aria-live="polite"></div>
+        <p class="production-note">Counts bagels in <strong>Completed</strong> orders, whether paid or unpaid. Pending, Ready, and Cancelled orders are not counted. Older orders without a completion date use their original order date. This estimates bagels made from completed orders; it doesn't track extras baked but never ordered.</p>
+        <div class="production-history table-wrap">
+          <table><thead><tr><th>Month</th><th>Wholesale</th><th>DTC</th><th>Total bagels</th></tr></thead><tbody id="monthlyProductionHistory"></tbody></table>
+        </div>
+      </div>
       <div class="card">
         <div class="card-header">
           <div>
@@ -254,7 +293,9 @@ textarea:focus { border-color:#8a8c85; box-shadow:0 0 0 3px rgba(37,42,34,.08); 
             <input type="hidden" id="orderId" />
             <label>Order date<input id="orderDate" type="date" required /></label>
             <label>Customer<input id="orderCustomer" list="customerNames" placeholder="Customer or business name" /><datalist id="customerNames"></datalist></label>
+            <div id="orderCustomerInfo" class="full order-customer-preview" hidden aria-live="polite"></div>
             <label>Order status<select id="orderStatus" class="status-select"><option>Pending</option><option>Ready</option><option>Completed</option><option>Cancelled</option></select></label>
+            <label id="orderCompletionField" hidden>Made / completed date<input id="orderCompletedDate" type="date" /></label>
             <label>Payment<select id="orderPayment"><option>Unpaid</option><option>Paid</option></select></label>
             <div class="full recipe-lines-head"><strong>Items</strong><button type="button" id="addOrderLine" class="button small ghost">+ Add item</button></div>
             <div id="orderLines" class="full order-lines"></div>
@@ -292,14 +333,32 @@ textarea:focus { border-color:#8a8c85; box-shadow:0 0 0 3px rgba(37,42,34,.08); 
 
     <section id="customers" class="panel">
       <div class="summary-grid" id="customerSummaryCards"></div>
+      <div class="card" id="customerEditorCard" hidden style="margin-bottom:20px">
+        <div class="card-header"><div><p class="eyebrow">Customer directory</p><h2 id="customerFormTitle">New Customer</h2></div></div>
+        <p class="customer-editor-intro">Store a customer's contact details and usual delivery address. Contact information stays on this device unless you export the app data.</p>
+        <form id="customerForm" class="form-grid">
+          <input type="hidden" id="customerId" />
+          <label class="full">Customer / business name<input id="customerName" required placeholder="Coffee Shop A" /></label>
+          <label>Contact person<input id="customerContactName" placeholder="Manager or buyer" /></label>
+          <label>Phone<input id="customerPhone" type="tel" autocomplete="tel" placeholder="(207) 555-0100" /></label>
+          <label class="full">Email<input id="customerEmail" type="email" autocomplete="email" placeholder="orders@example.com" /></label>
+          <label class="full">Delivery street address<input id="customerAddress1" autocomplete="street-address" placeholder="123 Main St" /></label>
+          <label class="full">Suite / apartment / unit<input id="customerAddress2" placeholder="Suite 2" /></label>
+          <label>City<input id="customerCity" autocomplete="address-level2" /></label>
+          <label>State<input id="customerRegion" autocomplete="address-level1" /></label>
+          <label>ZIP / postal code<input id="customerPostalCode" autocomplete="postal-code" /></label>
+          <label class="full">Delivery instructions / notes<textarea id="customerDeliveryNotes" placeholder="Use side door, ask for the manager, delivery hours…"></textarea></label>
+          <div class="form-actions full"><button type="submit" class="button">Save customer</button><button type="button" id="cancelCustomerEdit" class="button ghost">Cancel</button></div>
+        </form>
+      </div>
       <div class="card">
         <div class="card-header">
           <div><p class="eyebrow">Customer sales</p><h2>Customers</h2></div>
-          <div class="filters"><input id="customerSearch" type="search" placeholder="Search customers…" /><button id="exportCustomersCsv" class="button small ghost" type="button">Export CSV</button></div>
+          <div class="filters"><input id="customerSearch" type="search" placeholder="Search customers…" /><button id="newCustomerBtn" class="button small">+ New customer</button><button id="exportCustomersCsv" class="button small ghost" type="button">Export CSV</button></div>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Customer</th><th>Type</th><th>Orders</th><th>Total sales</th><th>Paid</th><th>Unpaid</th><th>Avg order</th><th>Last order</th><th></th></tr></thead>
+            <thead><tr><th>Customer</th><th>Contact</th><th>Delivery address</th><th>Type</th><th>Orders</th><th>Total sales</th><th>Paid</th><th>Unpaid</th><th>Avg order</th><th>Last order</th><th></th></tr></thead>
             <tbody id="customersTable"></tbody>
           </table>
         </div>
@@ -475,6 +534,7 @@ function demoState() {
     recipes: [],
     menuItems: [],
     orders: [],
+    customers: [],
     productionPlan: {}
   };
 }
@@ -486,6 +546,7 @@ ensureJalapenoCheddarData();
 ensureGarlicData();
 ensureEverythingData();
 ensureMontrealSteakData();
+ensureCustomerProfiles();
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -508,6 +569,7 @@ function loadState() {
         extras: Number.isFinite(Number(i.extras)) ? Number(i.extras) : 0
       }));
       if (!Array.isArray(parsed.orders)) parsed.orders = [];
+      if (!Array.isArray(parsed.customers)) parsed.customers = [];
       if (!parsed.productionPlan || typeof parsed.productionPlan !== 'object' || Array.isArray(parsed.productionPlan)) parsed.productionPlan = {};
       return parsed;
     }
@@ -564,6 +626,50 @@ function orderLineBagels(line){
 }
 function orderBagels(order){ return (order.lines||[]).reduce((s,l)=>s+orderLineBagels(l),0); }
 function allTimeBagelsSold(){ return (state.orders||[]).filter(nonCancelled).reduce((s,o)=>s+orderBagels(o),0); }
+// "Made" is derived from completed orders. A completion date is saved on new orders;
+// historic completed orders fall back to their original order date.
+function orderMadeDate(order){ return order.completedDate || order.date || ''; }
+function lineSalesChannel(line){
+  const raw=String(line.channel||byId(state.menuItems,line.menuItemId)?.channel||'').toLowerCase();
+  if(raw==='wholesale') return 'wholesale';
+  if(raw==='direct-to-consumer'||raw==='dtc'||line.kind==='mixedDozen') return 'dtc';
+  if(/\bwholesale\b/i.test(line.itemName||'')) return 'wholesale';
+  if(/\bdtc\b/i.test(line.itemName||'')) return 'dtc';
+  return 'other';
+}
+function monthlyBagelsMade(month){
+  const totals={wholesale:0,dtc:0,other:0,orders:0,total:0};
+  if(!/^\d{4}-\d{2}$/.test(month||'')) return totals;
+  for(const order of (state.orders||[])){
+    if(order.status!=='Completed' || !orderMadeDate(order).startsWith(month)) continue;
+    totals.orders++;
+    for(const line of (order.lines||[])){
+      const n=orderLineBagels(line);
+      totals[lineSalesChannel(line)]+=n;
+      totals.total+=n;
+    }
+  }
+  return totals;
+}
+function renderMonthlyProduction(){
+  const input=$('#productionMonth');
+  if(!input.value) input.value=localDateInput().slice(0,7);
+  const month=input.value;
+  const data=monthlyBagelsMade(month);
+  const cards=[['Total bagels made',data.total],['Wholesale',data.wholesale],['Direct-to-Consumer',data.dtc]];
+  if(data.other) cards.push(['Unclassified',data.other]);
+  $('#monthlyProductionCards').innerHTML=cards.map(([label,n])=>`<div class="metric"><div class="value">${n.toLocaleString()}</div><div class="label">${label}</div></div>`).join('');
+  const [y,m]=month.split('-').map(Number);
+  const rows=[];
+  for(let i=0;i<12;i++){
+    const d=new Date(y,m-1-i,1);
+    const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    const x=monthlyBagelsMade(key);
+    const label=d.toLocaleDateString(undefined,{month:'short',year:'numeric'});
+    rows.push(`<tr><td>${escapeHtml(label)}</td><td>${x.wholesale.toLocaleString()}</td><td>${x.dtc.toLocaleString()}</td><td><strong>${x.total.toLocaleString()}</strong>${x.other?` <small title="Unclassified channel">(includes ${x.other} unclassified)</small>`:''}</td></tr>`);
+  }
+  $('#monthlyProductionHistory').innerHTML=rows.join('');
+}
 function orderRevenue(order){ return (order.lines||[]).reduce((s,l)=>s+orderLineRevenue(l),0); }
 function orderCost(order){ return (order.lines||[]).reduce((s,l)=>s+orderLineCost(l),0); }
 function orderProfit(order){ return orderRevenue(order)-orderCost(order); }
@@ -822,13 +928,30 @@ function fillOrderMenuSelect(select, selected=''){
 function customerDisplayName(order){ return (order.customer||'').trim() || 'Walk-in / DTC'; }
 function customerKeyFromName(name){ return String(name||'Walk-in / DTC').trim().toLocaleLowerCase(); }
 function nonCancelled(order){ return order.status !== 'Cancelled'; }
+function findCustomerProfile(name){ return (state.customers||[]).find(c=>customerKeyFromName(c.name)===customerKeyFromName(name)); }
+function ensureCustomerProfiles(){
+  if(!Array.isArray(state.customers)) state.customers=[];
+  let changed=false;
+  for(const order of (state.orders||[])){
+    const name=(order.customer||'').trim();
+    if(!name || findCustomerProfile(name)) continue;
+    state.customers.push({id:uid(),name,contactName:'',phone:'',email:'',address1:'',address2:'',city:'',region:'',postalCode:'',deliveryNotes:''});
+    changed=true;
+  }
+  if(changed) saveState();
+}
 function customerGroups(){
   const map=new Map();
+  for(const c of (state.customers||[])){
+    if(!c.name?.trim()) continue;
+    const key=customerKeyFromName(c.name);
+    if(!map.has(key)) map.set(key,{key,name:c.name,profile:c,orders:[]});
+  }
   for(const o of (state.orders||[])){
     const name=customerDisplayName(o), key=customerKeyFromName(name);
-    if(!map.has(key)) map.set(key,{key,name,orders:[]});
+    if(!map.has(key)) map.set(key,{key,name,profile:null,orders:[]});
     const g=map.get(key); g.orders.push(o);
-    if((o.date||'') >= (g.latestDate||'')){ g.name=name; g.latestDate=o.date||''; }
+    if(!g.profile && (o.date||'')>=(g.latestDate||'')){g.name=name;g.latestDate=o.date||'';}
   }
   return [...map.values()].map(g=>{
     const active=g.orders.filter(nonCancelled);
@@ -837,7 +960,7 @@ function customerGroups(){
     const revenue=active.reduce((sum,o)=>sum+orderRevenue(o),0);
     const paidRevenue=paid.reduce((sum,o)=>sum+orderRevenue(o),0);
     const unpaidRevenue=unpaid.reduce((sum,o)=>sum+orderRevenue(o),0);
-    const channels=new Set(active.flatMap(o=>(o.lines||[]).map(l=>l.channel||'' )).filter(Boolean));
+    const channels=new Set(active.flatMap(o=>(o.lines||[]).map(l=>l.channel||'')).filter(Boolean));
     const type=channels.size===1 ? ([...channels][0]==='Wholesale'?'Wholesale':'DTC') : channels.size>1?'Mixed':'—';
     const products=new Map();
     for(const o of active) for(const l of (o.lines||[])) products.set(l.itemName||'Item',(products.get(l.itemName||'Item')||0)+Number(l.qty||0));
@@ -845,39 +968,73 @@ function customerGroups(){
     return {...g,active,paid,unpaid,revenue,paidRevenue,unpaidRevenue,type,favorites,avg:active.length?revenue/active.length:0,lastOrder:active.map(o=>o.date||'').sort().at(-1)||g.latestDate||''};
   }).sort((a,b)=>b.revenue-a.revenue || (b.lastOrder||'').localeCompare(a.lastOrder||''));
 }
+function customerAddress(customer){
+  if(!customer) return '';
+  const street=[customer.address1,customer.address2].filter(Boolean).join(', ');
+  const city=[customer.city,customer.region].filter(Boolean).join(', ');
+  const cityZip=[city,customer.postalCode].filter(Boolean).join(' ');
+  return [street,cityZip].filter(Boolean).join(' · ');
+}
 function fillCustomerDatalist(){
   const el=$('#customerNames'); if(!el) return;
   el.innerHTML=customerGroups().filter(c=>c.name!=='Walk-in / DTC').map(c=>`<option value="${escapeHtml(c.name)}"></option>`).join('');
+}
+function renderOrderCustomerInfo(){
+  const info=$('#orderCustomerInfo');
+  const name=($('#orderCustomer').value||'').trim();
+  const profile=findCustomerProfile(name);
+  if(!name || !profile){ info.hidden=true;info.innerHTML='';return; }
+  const address=customerAddress(profile);
+  info.hidden=false;
+  info.innerHTML=`<strong>Saved customer · ${escapeHtml(profile.name)}</strong><div class="muted">${escapeHtml([profile.contactName,profile.phone,profile.email].filter(Boolean).join(' · ')||'No contact details saved yet')}</div><div>${escapeHtml(address||'No delivery address saved yet')}</div>${profile.deliveryNotes?`<div class="muted">Delivery: ${escapeHtml(profile.deliveryNotes)}</div>`:''}`;
 }
 function renderCustomers(){
   const groups=customerGroups();
   fillCustomerDatalist();
   const search=($('#customerSearch')?.value||'').trim().toLocaleLowerCase();
-  const visible=groups.filter(c=>!search || c.name.toLocaleLowerCase().includes(search));
+  const visible=groups.filter(c=>!search || [c.name,c.profile?.phone,c.profile?.email,c.profile?.contactName,c.profile?.address1,c.profile?.city].some(v=>String(v||'').toLocaleLowerCase().includes(search)));
   const activeOrders=(state.orders||[]).filter(nonCancelled);
   const totalRevenue=activeOrders.reduce((s,o)=>s+orderRevenue(o),0);
   const unpaid=activeOrders.filter(o=>o.paymentStatus!=='Paid').reduce((s,o)=>s+orderRevenue(o),0);
   const wholesale=groups.filter(c=>c.type==='Wholesale'||c.type==='Mixed').length;
   $('#customerSummaryCards').innerHTML=[['Customers',groups.length],['Wholesale accounts',wholesale],['Customer sales',money(totalRevenue)],['Outstanding',money(unpaid)]].map(([label,value])=>`<div class="metric"><div class="value">${value}</div><div class="label">${label}</div></div>`).join('');
   const tbody=$('#customersTable');
-  if(!visible.length){ tbody.innerHTML=`<tr><td colspan="9" class="empty">${groups.length?'No customers match your search.':'Customers will appear automatically when you save orders.'}</td></tr>`; }
+  if(!visible.length){ tbody.innerHTML=`<tr><td colspan="11" class="empty">${groups.length?'No customers match your search.':'Save a customer or an order to get started.'}</td></tr>`; }
   else tbody.innerHTML=visible.map(c=>`<tr>
     <td><button class="customer-name-button" data-view-customer="${encodeURIComponent(c.key)}">${escapeHtml(c.name)}</button></td>
+    <td>${escapeHtml(c.profile?.contactName||'—')}<div class="order-meta">${escapeHtml(c.profile?.phone||c.profile?.email||'')}</div></td>
+    <td>${escapeHtml(customerAddress(c.profile)||'—')}</td>
     <td><span class="badge ${c.type==='Wholesale'?'warn':c.type==='DTC'?'good':''}">${escapeHtml(c.type)}</span></td>
     <td>${c.active.length}</td><td>${money(c.revenue)}</td><td>${money(c.paidRevenue)}</td><td>${money(c.unpaidRevenue)}</td><td>${money(c.avg)}</td><td>${escapeHtml(c.lastOrder||'—')}</td>
     <td><button class="icon-btn" data-view-customer="${encodeURIComponent(c.key)}">View</button></td>
   </tr>`).join('');
   const detail=$('#customerDetailCard');
   const selected=groups.find(c=>c.key===selectedCustomerKey);
-  if(!selected){ detail.hidden=true; detail.innerHTML=''; return; }
+  if(!selected){ detail.hidden=true; detail.innerHTML='';return; }
+  const p=selected.profile;
   const favoriteTags=selected.favorites.slice(0,5).map(([name,qty])=>`<span class="customer-tag">${escapeHtml(name)} · ${qty}</span>`).join('') || '<span class="order-meta">No product history yet.</span>';
   const history=[...selected.orders].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(o=>`<tr><td>${orderNumberLabel(o)}</td><td>${escapeHtml(o.date||'')}</td><td>${escapeHtml(orderItemsSummary(o))}</td><td><span class="badge ${o.status==='Completed'?'good':o.status==='Cancelled'?'bad':'warn'}">${escapeHtml(o.status||'Pending')}</span></td><td><span class="badge ${o.paymentStatus==='Paid'?'good':'warn'}">${escapeHtml(o.paymentStatus||'Unpaid')}</span></td><td>${money(orderRevenue(o))}</td><td>${money(orderProfit(o))}</td><td><button class="icon-btn" data-edit-order="${o.id}">Edit</button></td></tr>`).join('');
+  const safePhone=String(p?.phone||'').replace(/[^0-9+]/g,'');
   detail.hidden=false;
-  detail.innerHTML=`<div class="customer-profile-head"><div><p class="eyebrow">Customer profile</p><h2>${escapeHtml(selected.name)}</h2></div><button class="button small ghost" data-close-customer>Close</button></div>
+  detail.innerHTML=`<div class="customer-profile-head"><div><p class="eyebrow">Customer profile</p><h2>${escapeHtml(selected.name)}</h2></div><div class="form-actions"><button class="button small" data-edit-customer="${encodeURIComponent(selected.key)}">Edit contact & delivery</button><button class="button small ghost" data-close-customer>Close</button></div></div>
+    <div class="customer-contact-layout">
+      <div class="contact-panel"><h3>Contact information</h3><p><strong>Contact:</strong> ${escapeHtml(p?.contactName||'Not added')}</p><p><strong>Phone:</strong> ${safePhone?`<a href="tel:${escapeHtml(safePhone)}">${escapeHtml(p.phone)}</a>`:'Not added'}</p><p><strong>Email:</strong> ${p?.email?`<a href="mailto:${encodeURIComponent(p.email)}">${escapeHtml(p.email)}</a>`:'Not added'}</p></div>
+      <div class="contact-panel"><h3>Delivery address</h3><p>${escapeHtml(customerAddress(p)||'No delivery address added')}</p><p><strong>Instructions:</strong> ${escapeHtml(p?.deliveryNotes||'None')}</p></div>
+    </div>
     <div class="summary-grid"><div class="metric"><div class="value">${selected.active.length}</div><div class="label">Orders</div></div><div class="metric"><div class="value">${money(selected.revenue)}</div><div class="label">Total sales</div></div><div class="metric"><div class="value">${money(selected.avg)}</div><div class="label">Average order</div></div><div class="metric"><div class="value">${money(selected.unpaidRevenue)}</div><div class="label">Outstanding</div></div></div>
     <p class="eyebrow">Most purchased</p><div class="customer-tags">${favoriteTags}</div>
     <div class="table-wrap"><table><thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Status</th><th>Payment</th><th>Revenue</th><th>Gross profit</th><th></th></tr></thead><tbody>${history||'<tr><td colspan="8" class="empty">No orders yet.</td></tr>'}</tbody></table></div>`;
 }
+function showCustomerEditor(profile){
+  const names=['customerId','customerName','customerContactName','customerPhone','customerEmail','customerAddress1','customerAddress2','customerCity','customerRegion','customerPostalCode','customerDeliveryNotes'];
+  const keys=['id','name','contactName','phone','email','address1','address2','city','region','postalCode','deliveryNotes'];
+  names.forEach((id,i)=>{ $('#'+id).value=profile?.[keys[i]]||''; });
+  $('#customerFormTitle').textContent=profile?'Edit Customer':'New Customer';
+  $('#customerEditorCard').hidden=false;
+  $('#customerEditorCard').scrollIntoView({behavior:'smooth',block:'start'});
+  $('#customerName').focus({preventScroll:true});
+}
+function clearCustomerEditor(){ $('#customerForm').reset();$('#customerId').value='';$('#customerEditorCard').hidden=true; }
 
 function render(){
   fillUnitSelect($('#ingredientUnit'), $('#ingredientUnit').value || 'lb');
@@ -1134,6 +1291,7 @@ function renderDashboard(){
   const monthProfit=monthPaid.reduce((s,o)=>s+orderProfit(o),0);
   const openOrders=(state.orders||[]).filter(o=>!['Completed','Cancelled'].includes(o.status)).length;
   const lifetimeBagels=allTimeBagelsSold();
+  renderMonthlyProduction();
   $('#summaryCards').innerHTML=[
     ['All-time bagels sold',lifetimeBagels.toLocaleString()],['This month sales',money(monthRevenue)],['This month gross profit',money(monthProfit)],['Open orders',openOrders],['Recipes',state.recipes.length],['Avg food cost',pct(avgFc)]
   ].map(([label,value])=>`<div class="metric" ${label==='All-time bagels sold'?'title="Includes all non-cancelled orders"':''}><div class="value">${value}</div><div class="label">${label}</div></div>`).join('');
@@ -1147,8 +1305,13 @@ function clearRecipeForm(){ $('#recipeForm').reset(); $('#recipeId').value=''; $
 function clearPackagingForm(){ $('#packagingForm').reset(); $('#packagingId').value=''; }
 function clearMenuForm(){ $('#menuForm').reset(); $('#menuId').value=''; $('#menuChannel').value='Direct-to-Consumer'; $('#menuRecipeUnits').value=1; $('#menuPackagingQty').value=0; $('#menuExtras').value=0; fillRecipeSelect(); fillPackagingSelect(); }
 
+function syncOrderCompletionField(){
+  const done=$('#orderStatus').value==='Completed';
+  $('#orderCompletionField').hidden=!done;
+  if(done && !$('#orderCompletedDate').value) $('#orderCompletedDate').value=localDateInput();
+}
 function clearOrderForm(){
-  $('#orderForm').reset(); $('#orderId').value=''; $('#orderDate').value=localDateInput(); $('#orderStatus').value='Pending'; $('#orderPayment').value='Unpaid'; $('#orderLines').innerHTML=''; addOrderLine(); renderOrderPreview();
+  $('#orderForm').reset(); $('#orderId').value=''; $('#orderDate').value=localDateInput(); $('#orderStatus').value='Pending'; $('#orderCompletedDate').value=''; $('#orderPayment').value='Unpaid'; $('#orderLines').innerHTML=''; syncOrderCompletionField(); renderOrderCustomerInfo(); addOrderLine(); renderOrderPreview();
 }
 
 
@@ -1231,11 +1394,16 @@ $('#orderForm').addEventListener('submit',e=>{
   if(!lines.length){ toast('Add at least one order item'); return; }
   const id=$('#orderId').value||uid();
   const existing=byId(state.orders||[],id);
-  const obj={id,orderNumber:existing?.orderNumber||nextOrderNumber(),date:$('#orderDate').value,customer:$('#orderCustomer').value.trim(),status:$('#orderStatus').value,paymentStatus:$('#orderPayment').value,notes:$('#orderNotes').value.trim(),lines};
+  const status=$('#orderStatus').value;
+  const obj={id,orderNumber:existing?.orderNumber||nextOrderNumber(),date:$('#orderDate').value,completedDate:status==='Completed'?($('#orderCompletedDate').value||localDateInput()):'',customer:$('#orderCustomer').value.trim(),status,paymentStatus:$('#orderPayment').value,notes:$('#orderNotes').value.trim(),lines};
   const idx=(state.orders||[]).findIndex(o=>o.id===id); if(idx>=0) state.orders[idx]=obj; else state.orders.push(obj);
-  saveState(); clearOrderForm(); render(); toast(`Order ${orderNumberLabel(obj)} saved`);
+  ensureCustomerProfiles(); saveState(); clearOrderForm(); render(); toast(`Order ${orderNumberLabel(obj)} saved`);
 });
 $('#cancelOrderEdit').addEventListener('click',clearOrderForm);
+$('#orderCustomer').addEventListener('input',renderOrderCustomerInfo);
+$('#orderStatus').addEventListener('change',syncOrderCompletionField);
+$('#productionMonth').value=localDateInput().slice(0,7);
+$('#productionMonth').addEventListener('change',renderMonthlyProduction);
 $('#salesPeriod').addEventListener('change',renderOrders);
 $('#orderHistoryTabs').addEventListener('click',e=>{
   const tab=e.target.closest('[data-order-history]');
@@ -1252,9 +1420,31 @@ $('#exportSalesCsv').addEventListener('click',()=>{
 });
 
 $('#customerSearch').addEventListener('input',renderCustomers);
+$('#newCustomerBtn').addEventListener('click',()=>showCustomerEditor(null));
+$('#cancelCustomerEdit').addEventListener('click',clearCustomerEditor);
+$('#customerForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const id=$('#customerId').value;
+  const name=$('#customerName').value.trim();
+  if(!name){toast('Enter a customer or business name');return;}
+  const other=(state.customers||[]).find(c=>customerKeyFromName(c.name)===customerKeyFromName(name) && c.id!==id);
+  if(other){toast('This customer name already exists');return;}
+  const existing=id?byId(state.customers,id):null;
+  const fields={name,contactName:$('#customerContactName').value.trim(),phone:$('#customerPhone').value.trim(),email:$('#customerEmail').value.trim(),address1:$('#customerAddress1').value.trim(),address2:$('#customerAddress2').value.trim(),city:$('#customerCity').value.trim(),region:$('#customerRegion').value.trim(),postalCode:$('#customerPostalCode').value.trim(),deliveryNotes:$('#customerDeliveryNotes').value.trim()};
+  const profile={...existing,id:id||uid(),...fields};
+  if(existing){
+    const oldKey=customerKeyFromName(existing.name);
+    state.customers[state.customers.findIndex(c=>c.id===id)]=profile;
+    if(oldKey!==customerKeyFromName(name)){
+      for(const order of (state.orders||[])) if(order.customer?.trim() && customerKeyFromName(order.customer)===oldKey) order.customer=name;
+    }
+    if(selectedCustomerKey===oldKey) selectedCustomerKey=customerKeyFromName(name);
+  } else state.customers.push(profile);
+  saveState(); clearCustomerEditor();render(); toast('Customer details saved');
+});
 $('#exportCustomersCsv').addEventListener('click',()=>{
-  const rows=[['Customer','Type','Orders','Total Sales','Paid','Unpaid','Average Order','Last Order','Top Products']];
-  for(const c of customerGroups()) rows.push([c.name,c.type,c.active.length,c.revenue.toFixed(2),c.paidRevenue.toFixed(2),c.unpaidRevenue.toFixed(2),c.avg.toFixed(2),c.lastOrder,c.favorites.slice(0,5).map(([n,q])=>`${n} (${q})`).join('; ')]);
+  const rows=[['Customer','Contact Person','Phone','Email','Street Address','Address 2','City','State','Postal Code','Delivery Notes','Type','Orders','Total Sales','Paid','Unpaid','Average Order','Last Order','Top Products']];
+  for(const c of customerGroups()) { const p=c.profile||{}; rows.push([c.name,p.contactName||'',p.phone||'',p.email||'',p.address1||'',p.address2||'',p.city||'',p.region||'',p.postalCode||'',p.deliveryNotes||'',c.type,c.active.length,c.revenue.toFixed(2),c.paidRevenue.toFixed(2),c.unpaidRevenue.toFixed(2),c.avg.toFixed(2),c.lastOrder,c.favorites.slice(0,5).map(([n,q])=>`${n} (${q})`).join('; ')]); }
   const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob=new Blob([csv],{type:'text/csv'}), url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download='bagel-customers.csv'; a.click(); URL.revokeObjectURL(url);
 });
@@ -1331,8 +1521,9 @@ document.addEventListener('click',e=>{
   const t=e.target;
   if(t.matches('[data-view-customer]')){ selectedCustomerKey=decodeURIComponent(t.dataset.viewCustomer); renderCustomers(); setTimeout(()=>$('#customerDetailCard')?.scrollIntoView({behavior:'smooth',block:'start'}),0); }
   if(t.matches('[data-close-customer]')){ selectedCustomerKey=''; renderCustomers(); }
+  if(t.matches('[data-edit-customer]')){ const key=decodeURIComponent(t.dataset.editCustomer); const c=customerGroups().find(g=>g.key===key); if(!c)return; showCustomerEditor(c.profile||{name:c.name}); }
 
-  if(t.matches('[data-edit-order]')){ const o=byId(state.orders||[],t.dataset.editOrder); if(!o)return; $('#orderId').value=o.id; $('#orderDate').value=o.date||localDateInput(); $('#orderCustomer').value=o.customer||''; $('#orderStatus').value=o.status||'Pending'; $('#orderPayment').value=o.paymentStatus||'Unpaid'; $('#orderNotes').value=o.notes||''; $('#orderLines').innerHTML=''; (o.lines||[]).forEach(addOrderLine); if(!(o.lines||[]).length)addOrderLine(); renderOrderPreview(); $$('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='orders')); $$('.panel').forEach(x=>x.classList.toggle('active',x.id==='orders')); window.scrollTo({top:0,behavior:'smooth'}); }
+  if(t.matches('[data-edit-order]')){ const o=byId(state.orders||[],t.dataset.editOrder); if(!o)return; $('#orderId').value=o.id; $('#orderDate').value=o.date||localDateInput(); $('#orderCustomer').value=o.customer||''; $('#orderStatus').value=o.status||'Pending'; $('#orderPayment').value=o.paymentStatus||'Unpaid'; $('#orderCompletedDate').value=o.completedDate||(o.status==='Completed'?o.date||localDateInput():''); syncOrderCompletionField(); renderOrderCustomerInfo(); $('#orderNotes').value=o.notes||''; $('#orderLines').innerHTML=''; (o.lines||[]).forEach(addOrderLine); if(!(o.lines||[]).length)addOrderLine(); renderOrderPreview(); $$('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='orders')); $$('.panel').forEach(x=>x.classList.toggle('active',x.id==='orders')); window.scrollTo({top:0,behavior:'smooth'}); }
   if(t.matches('[data-delete-order]')){ const id=t.dataset.deleteOrder; const o=byId(state.orders||[],id); if(!o||!confirm(`Delete order ${orderNumberLabel(o)}?`))return; state.orders=state.orders.filter(x=>x.id!==id); saveState(); render(); toast('Order deleted'); }
   if(t.matches('[data-edit-ingredient]')){ const i=byId(state.ingredients,t.dataset.editIngredient); $('#ingredientId').value=i.id; $('#ingredientName').value=i.name; $('#ingredientPrice').value=i.price; $('#ingredientQty').value=i.packageQty; fillUnitSelect($('#ingredientUnit'),i.packageUnit); window.scrollTo({top:0,behavior:'smooth'}); }
   if(t.matches('[data-delete-ingredient]')){ const id=t.dataset.deleteIngredient; if(state.recipes.some(r=>r.lines.some(l=>l.ingredientId===id))){toast('Ingredient is used in a recipe');return;} state.ingredients=state.ingredients.filter(i=>i.id!==id); saveState(); render(); }
@@ -1350,12 +1541,12 @@ $$('.tab').forEach(tab=>tab.addEventListener('click',()=>{
 }));
 
 $('#exportBtn').addEventListener('click',()=>{
-  const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='bagel-cost-data-v8.json'; a.click(); URL.revokeObjectURL(url);
+  const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='bagel-cost-data-v9.json'; a.click(); URL.revokeObjectURL(url);
 });
 $('#importFile').addEventListener('change',async e=>{
-  const file=e.target.files[0]; if(!file)return; try{ const parsed=JSON.parse(await file.text()); if(!parsed.ingredients||!parsed.recipes||!parsed.menuItems) throw new Error(); state=parsed; if(!Array.isArray(state.orders)) state.orders=[]; if(!state.productionPlan || typeof state.productionPlan!=='object' || Array.isArray(state.productionPlan)) state.productionPlan={}; if(!state.packagingItems?.length) state.packagingItems=[{id:uid(),name:'Plastic Bag',price:4.28,packageQty:100}]; const plastic=state.packagingItems.find(p=>p.name==='Plastic Bag')||state.packagingItems[0]; const bc=packagingUnitCost(plastic); state.menuItems=state.menuItems.map(i=>({...i,packagingItemId:i.packagingItemId||plastic.id,packagingQty:Number.isFinite(Number(i.packagingQty))?Number(i.packagingQty):(bc?Math.round(Number(i.packaging||0)/bc):0),extras:Number(i.extras||0)})); saveState(); clearRecipeForm(); clearPackagingForm(); clearOrderForm(); render(); toast('Data imported'); }catch(_){toast('That file could not be imported');} e.target.value='';
+  const file=e.target.files[0]; if(!file)return; try{ const parsed=JSON.parse(await file.text()); if(!parsed.ingredients||!parsed.recipes||!parsed.menuItems) throw new Error(); state=parsed; if(!Array.isArray(state.orders)) state.orders=[]; if(!Array.isArray(state.customers)) state.customers=[]; if(!state.productionPlan || typeof state.productionPlan!=='object' || Array.isArray(state.productionPlan)) state.productionPlan={}; if(!state.packagingItems?.length) state.packagingItems=[{id:uid(),name:'Plastic Bag',price:4.28,packageQty:100}]; const plastic=state.packagingItems.find(p=>p.name==='Plastic Bag')||state.packagingItems[0]; const bc=packagingUnitCost(plastic); state.menuItems=state.menuItems.map(i=>({...i,packagingItemId:i.packagingItemId||plastic.id,packagingQty:Number.isFinite(Number(i.packagingQty))?Number(i.packagingQty):(bc?Math.round(Number(i.packaging||0)/bc):0),extras:Number(i.extras||0)})); ensureCustomerProfiles(); saveState(); clearCustomerEditor(); selectedCustomerKey=''; clearRecipeForm(); clearPackagingForm(); clearOrderForm(); render(); toast('Data imported'); }catch(_){toast('That file could not be imported');} e.target.value='';
 });
-$('#resetBtn').addEventListener('click',()=>{ if(!confirm('Reset to the starter data? This replaces your current saved data.')) return; state=demoState(); seedDemoRecipe(); ensurePlainBagelChannels(); ensureJalapenoCheddarData(); ensureGarlicData(); ensureEverythingData(); ensureMontrealSteakData(); clearIngredientForm(); clearRecipeForm(); clearPackagingForm(); clearMenuForm(); clearOrderForm(); render(); toast('Starter data restored'); });
+$('#resetBtn').addEventListener('click',()=>{ if(!confirm('Reset to the starter data? This replaces your current saved data.')) return; state=demoState(); selectedCustomerKey=''; clearCustomerEditor(); seedDemoRecipe(); ensurePlainBagelChannels(); ensureJalapenoCheddarData(); ensureGarlicData(); ensureEverythingData(); ensureMontrealSteakData(); clearIngredientForm(); clearRecipeForm(); clearPackagingForm(); clearMenuForm(); clearOrderForm(); render(); toast('Starter data restored'); });
 
 fillUnitSelect($('#ingredientUnit'),'lb');
 clearRecipeForm();
